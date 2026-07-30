@@ -3,7 +3,6 @@ from typing import Dict
 import json
 import pyglet
 
-pyglet.options["headless"] = True
 from pyglet import gl
 
 __all__ = ["get_graphics_information"]
