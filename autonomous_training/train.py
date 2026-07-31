@@ -1,9 +1,15 @@
 import config
 import numpy as np
 import pyglet
-
+import torch
+import torch.nn as nn
+import matplotlib.pyplot as plt
+import torchvision.transforms as transforms
+from torch.utils.data import TensorDataset, DataLoader
+import torch.optim as optim
 from gym_duckietown.envs import DuckietownEnv
 from pyglet.window import key
+import copy
 
 
 environment = DuckietownEnv(
@@ -89,3 +95,223 @@ dones = np.array(dones)
 print("images:", images.shape)
 print("actions:", actions.shape)
 
+
+
+data_size = len(images)
+
+train_end = int(data_size * config.train_split)
+val_end = train_end + int(data_size * config.val_split)
+test_end = val_end + int(data_size * config.test_split)
+
+train_images = images[:train_end]
+train_actions = actions[:train_end]
+train_rewards = rewards[:train_end]
+train_next_images = next_images[:train_end]
+train_dones = dones[:train_end]
+val_images = images[train_end:val_end]
+val_actions = actions[train_end:val_end]
+val_rewards = rewards[train_end:val_end]
+val_next_images = next_images[train_end:val_end]
+val_dones = dones[train_end:val_end]
+
+test_images = images[val_end:test_end]
+test_actions = actions[val_end:test_end]
+test_rewards = rewards[val_end:test_end]
+test_next_images = next_images[val_end:test_end]
+test_dones = dones[val_end:test_end]
+
+def convert_images(image_array):
+    image_tensor = torch.tensor(
+        image_array,
+        dtype=torch.float32,
+    )
+
+    image_tensor = image_tensor.permute(0, 3, 1, 2)
+    image_tensor = image_tensor / 255.0
+    image_tensor = (image_tensor - 0.5) / 0.5
+
+    return image_tensor
+
+# Convert camera images
+train_images = convert_images(train_images)
+train_next_images = convert_images(train_next_images)
+
+val_images = convert_images(val_images)
+val_next_images = convert_images(val_next_images)
+
+test_images = convert_images(test_images)
+test_next_images = convert_images(test_next_images)
+
+# Convert actions, rewards, and dones
+train_actions = torch.tensor(train_actions, dtype=torch.float32)
+train_rewards = torch.tensor(train_rewards, dtype=torch.float32).unsqueeze(1)
+train_dones = torch.tensor(train_dones, dtype=torch.float32).unsqueeze(1)
+
+val_actions = torch.tensor(val_actions, dtype=torch.float32)
+val_rewards = torch.tensor(val_rewards, dtype=torch.float32).unsqueeze(1)
+val_dones = torch.tensor(val_dones, dtype=torch.float32).unsqueeze(1)
+
+test_actions = torch.tensor(test_actions, dtype=torch.float32)
+test_rewards = torch.tensor(test_rewards, dtype=torch.float32).unsqueeze(1)
+test_dones = torch.tensor(test_dones, dtype=torch.float32).unsqueeze(1)
+
+print("train_images:", train_images.shape)
+print("train_actions:", train_actions.shape)
+print("train_rewards:", train_rewards.shape)
+print("train_next_images:", train_next_images.shape)
+print("train_dones:", train_dones.shape)
+
+print("val_images:", val_images.shape)
+print("val_actions:", val_actions.shape)
+print("val_rewards:", val_rewards.shape)
+print("val_next_images:", val_next_images.shape)
+print("val_dones:", val_dones.shape)
+
+print("test_images:", test_images.shape)
+print("test_actions:", test_actions.shape)
+print("test_rewards:", test_rewards.shape)
+print("test_next_images:", test_next_images.shape)
+print("test_dones:", test_dones.shape)
+
+train_dataset = TensorDataset(train_images, train_actions, train_rewards, train_next_images, train_dones)
+val_dataset = TensorDataset(val_images, val_actions, val_rewards, val_next_images, val_dones)
+test_dataset = TensorDataset(test_images, test_actions, test_rewards, test_next_images, test_dones)
+
+images = transform(images)
+actions = transform(actions)
+rewards = transform(rewards)
+next_images = transform(next_images)
+
+train_loader = DataLoader(train_dataset, batch_size=config.batch_size, shuffle=True)
+val_loader = DataLoader(val_dataset, batch_size=config.batch_size, shuffle=True)
+test_loader = DataLoader(test_dataset, batch_size=config.batch_size, shuffle=True)
+
+print("train_loader:", len(train_loader))
+print("val_loader:", len(val_loader))
+print("test_loader:", len(test_loader))
+
+class Actor(nn.Module):
+    def __init__(self):
+        super(Actor, self).__init__()
+        self.fc = nn.Sequential(
+            nn.Conv2d(3, 16, kernel_size=3, padding=1),
+            nn.BatchNorm2d(16),
+            nn.ReLU(),
+
+            nn.Conv2d(16, 32, kernel_size=3, padding=1),
+            nn.BatchNorm2d(32),
+            nn.ReLU(),
+            nn.MaxPool2d(kernel_size=2),
+
+            nn.Conv2d(32, 64, kernel_size=3, padding=1),
+            nn.BatchNorm2d(64),
+            nn.ReLU(),
+
+            nn.Conv2d(64, 128, kernel_size=3, padding=1),
+            nn.BatchNorm2d(128),
+            nn.ReLU(),
+            nn.MaxPool2d(kernel_size=2),
+
+            nn.Flatten(),
+
+            nn.Linear(128 * 30 * 40, 2),
+            nn.Tanh(),
+        )
+
+    def forward(self, x):
+        return self.fc(x)
+
+
+class Critic(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+        self.image_layers = nn.Sequential(
+            nn.Conv2d(3, 16, 3, padding=1),
+            nn.BatchNorm2d(16),
+            nn.ReLU(),
+
+            nn.Conv2d(16, 32, 3, padding=1),
+            nn.BatchNorm2d(32),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+
+            nn.Conv2d(32, 64, 3, padding=1),
+            nn.BatchNorm2d(64),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+
+            nn.Conv2d(64, 128, 3, padding=1),
+            nn.BatchNorm2d(128),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+
+            nn.Flatten(),
+        )
+
+        self.output = nn.Linear(
+            128 * 15 * 20 + 2,
+            1,
+        )
+
+    def forward(self, images, actions):
+        image_features = self.image_layers(images)
+
+        combined = torch.cat(
+            [image_features, actions],
+            dim=1,
+        )
+
+        return self.output(combined)
+
+
+actor = Actor()
+critic = Critic()
+
+
+target_actor = copy.deepcopy(actor)
+target_critic = copy.deepcopy(critic)
+
+actor_optimizer = optim.Adam(actor.parameters(), lr=config.learning_rate)
+critic_optimizer = optim.Adam(critic.parameters(), lr=config.learning_rate)
+
+for epoch in range(config.epochs):
+    actor.train()
+    critic.train()
+    # train actor and critic
+    for images, actions, rewards, next_images, dones in train_loader:
+        # train actor
+        predicted_actions = actor(images)
+        actor_loss = -critic(images, predicted_actions).mean()
+        actor_optimizer.zero_grad()
+        actor_loss.backward()
+        actor_optimizer.step()
+    # train critic
+    with torch.no_grad():
+        next_actions = target_actor(next_images)
+        future_q_values = target_critic(next_images, next_actions)
+
+        target_q_values = (
+            rewards
+            + config.gamma * (1 - dones) * future_q_values
+        )
+
+    current_q_values = critic(images, actions)
+
+    critic_loss = nn.functional.mse_loss(
+        current_q_values,
+        target_q_values,
+    )
+
+    critic_optimizer.zero_grad()
+    critic_loss.backward()
+    critic_optimizer.step()
+        # train target actor and critic
+
+        
+        def update_target(model, target_model):
+            for param, target_param in zip(model.parameters(), target_model.parameters()):
+                target_param.data.copy_(param.data * config.tau + target_param.data * (1 - config.tau))
+        
+        update_target(actor, target_actor)
+        update_target(critic, target_critic)

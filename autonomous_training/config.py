@@ -22,7 +22,7 @@ steering_angle_gain = 1.0
 # training
 training_episodes = 20
 steps_per_episode = 500
-epochs = 10
+epochs = 20
 batch_size = 32
 learning_rate = 0.0003
 
@@ -33,3 +33,8 @@ model_path = project_dir / "models" / "driver.pt"
 # autonomous driving
 drive_episodes = 3
 render = True
+
+#data splits
+train_split = 0.75
+val_split = 0.15
+test_split = 0.10
