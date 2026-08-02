@@ -38,3 +38,7 @@ render = True
 train_split = 0.75
 val_split = 0.15
 test_split = 0.10
+
+# important hyperparameters
+gamma = 0.99
+tau = 0.005
